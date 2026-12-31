@@ -1,7 +1,8 @@
 # アーキテクチャとエンジニアリングガイド
 
 コードの配置、依存関係の追加、配布用アセットの変更を判断するときに使います。
-実行手順やトラブルシューティングは[開発ガイド](../development.ja.md)を参照してください。
+実行手順やトラブルシューティングは[開発ガイド](../development.ja.md)、ツールや進め方を
+選んだ理由は[設計判断](decisions.ja.md)を参照してください。
 
 ## 標準の設計 { #default-design }
 
@@ -57,29 +58,8 @@ CLI（Typer、設定、ログ） -> コアの処理（値と具体的な例外�
   コマンドをコピーせず、リンクします。
 
 自明でない判断は、問題、最も単純な代替案、選んだトレードオフ、検証方法を
-プルリクエストの説明に記載します。別の設計ドキュメントは、その理由を変更後も
-長く残す必要がある場合にだけ作成します。
-
-## 技術選定 { #technology-choices }
-
-広く使われ、継続的に保守され、インターフェースが安定したツールを選んでいます。
-バージョンは現在のメジャー（0.x のツールはマイナー）までに制限し、`uv.lock` で
-解決します。
-
-| 関心事 | 選定 | 理由 |
-| --- | --- | --- |
-| 環境、ロック、ビルド | uv、`uv_build` | Python、仮想環境、ロック、ビルドを 1 つで扱い、ハッシュ付きで再現できる |
-| CLI | Typer（Click ベース） | 型ヒント駆動で、成熟した Click の上に構築されている |
-| 設定 | Pydantic Settings | 型付きで検証された環境変数と `.env` の読み込み |
-| 整形と Lint | Ruff | フォーマッターと、bandit（`S`）のセキュリティルールを含む幅広いルール |
-| 型 | mypy（strict）と Pydantic プラグイン | 基準となる型チェッカー |
-| テスト | pytest（strict モード）、pytest-cov | 事実上の標準 |
-| Git フック | prek（pre-commit 互換） | `.pre-commit-config.yaml` を読み、別の Python 環境が不要 |
-| 依存関係の監査 | pip-audit | PyPA が保守。`uv audit` はまだ experimental |
-| シークレットスキャン | gitleaks | フックと履歴全体のスキャン |
-| ファイルとイメージのスキャン | Trivy（イメージのダイジェストを固定） | ロックファイル、Dockerfile、シークレット、OS パッケージ |
-| ワークフローの解析 | actionlint、zizmor、CodeQL（`actions`） | 構文、セキュリティ、データフローの検査 |
-| ドキュメント | MkDocs + Material | 安定していて広く使われている。Material は 2027-05-05 にサポートが終了する（それまでは重大な修正が提供される）。終了日までに、`mkdocs.yml` をそのまま読める後継の [Zensical](https://zensical.org/docs/compatibility/mkdocs/migration/) への移行を計画する |
+プルリクエストの説明に記載します。その理由を変更後も長く残す必要がある場合は、
+[設計判断](decisions.ja.md)に記録します。
 
 ## 正本の一覧 { #sources-of-truth }
 
@@ -93,7 +73,11 @@ CLI（Typer、設定、ログ） -> コアの処理（値と具体的な例外�
 | Git フック | `.pre-commit-config.yaml` |
 | 設定スキーマ / 上書き例 | `src/template_python/settings.py` / `.env.template` |
 | コンテナの動作 | `Dockerfile`、`.dockerignore`、`compose.yml` |
+| スキャナーのイメージ | `tools/compose.yml` |
 | 依存関係の更新方針 | `.github/dependabot.yaml` |
+| ブランチの保護 | `.github/rulesets/main.json`（適用は手動） |
+| ツールと進め方の理由 | [設計判断](decisions.ja.md) |
+| AI エージェント向けのルール | `AGENTS.md` |
 | ドキュメントのナビゲーション | `mkdocs.yml` |
 
 宣言と、そこから生成されるアセットは一緒に更新します。依存関係の宣言は
@@ -123,7 +107,7 @@ CLI（Typer、設定、ログ） -> コアの処理（値と具体的な例外�
 Python の検証では、整形、strict な型、拡張した Ruff のルール（bandit のセキュリティ
 ルールを含む）、ワークフローのルール、全テストの分岐カバレッジ 95% 以上を確認します。
 さらに wheel と sdist をビルドし、インストールした wheel の CLI、モジュール実行、
-`--version` を隔離環境で実行します。sdist からのインストールは検証しません。
+`--version` を、ロック済みの実行時依存関係を使う隔離環境で実行します。sdist からのインストールは検証しません。
 
 内部構造に結びついたテストではなく、失敗時を含む外から観測できる契約をテストします。
 明示的に互換性を破る変更でない限り、標準出力、標準エラー出力、終了コード、
@@ -135,15 +119,18 @@ import 時の動作を維持します。
 | --- | --- | --- |
 | ソースコード | Ruff の `S` ルール、CodeQL（`python`、`actions`、security-extended） | `make lint`、`codeql.yaml` |
 | シークレット | gitleaks のフック、履歴全体のスキャン、Trivy のシークレットスキャナー、`detect-private-key` | フック、`make secret-scan`、`make security-scan` |
-| 依存関係 | ロック済みの全パッケージを pip-audit で監査（ハッシュ検証）、Trivy による `uv.lock` のスキャン、クールダウン付きの Dependabot | `make audit`、`make security-scan`、`dependabot.yaml` |
+| 依存関係 | プルリクエストが追加する依存関係の dependency review、ロック済みの全パッケージの pip-audit による監査（ハッシュ検証）、Trivy による `uv.lock` のスキャン、クールダウン付きの Dependabot | `security.yaml`、`make audit`、`make security-scan`、`dependabot.yaml` |
 | ワークフロー | Actions を SHA で固定、最小限の `permissions`、`persist-credentials: false`、公開用ワークフローではキャッシュを使わない、actionlint と zizmor | `.github/workflows/`、`make lint` |
 | コンテナ | ベースイメージと uv イメージをダイジェストで固定、ハッシュ付きロックから `uv sync --locked`、非 root ユーザー、実行イメージに pip を含めない、hadolint、Trivy によるイメージのスキャン | `Dockerfile`、`make ci-test-docker` |
-| リリース | タグとバージョンの一致確認、公開前のスキャン、SBOM と max モードのプロベナンス、GitHub の artifact attestation | `release.yaml` |
+| ブランチ | プルリクエストとチェックの成功を必須にし、削除と force push を禁止 | `.github/rulesets/main.json` |
+| リリース | タグとバージョンの一致確認、Python の全検証、公開前のイメージスキャン、SBOM と max モードのプロベナンス、GitHub の artifact attestation | `release.yaml` |
 | 全体の健全性 | OpenSSF Scorecard を毎週公開 | `scorecard.yaml` |
 
-`security.yaml` はプルリクエスト、`main`、毎週のスケジュールで
+`security.yaml` は、プルリクエストではその変更が追加した脆弱性を拒否し、
+`make ci-test-security-pr` を実行します。`main`、毎週のスケジュール、手動実行では
 `make ci-test-security` を実行します。新しく公開された脆弱性は、コードを変更しなくても
-CI の失敗として検出されます。
+CI の失敗として検出され、無関係なプルリクエストは止まりません
+（[理由](decisions.ja.md#vulnerability-gates)）。
 
 ## 配布 { #delivery }
 
@@ -151,28 +138,31 @@ CI の失敗として検出されます。
   実行します。
 - `main` では、英語と日本語のドキュメントを GitHub Pages の成果物として公開します。
 - `v*` タグでは `release.yaml` が動き、マルチプラットフォーム（`linux/amd64`、
-  `linux/arm64`）のイメージを GHCR に公開します。
-- Azure Static Web Apps へのデプロイは手動のままです。
+  `linux/arm64`）のイメージを GHCR に公開し、wheel と sdist を添付した GitHub Release を
+  作成します。[リリース手順](../development.ja.md#releases)に従ってください。
 
 リリースワークフローは、まずタグが `v` と `pyproject.toml` のバージョンを連結したものと
-完全に一致することを確認します。次にイメージをビルドして Trivy でスキャンし、
-SBOM とビルドプロベナンスを付けて push し、GitHub の artifact attestation を記録します。
-タグは PEP 440 に従います。`v1.2.3` は `1.2.3`、`1.2`、`latest` を公開し、
-`v1.3.0rc1` のようなプレリリースは `1.3.0rc1` だけを公開します。イメージは次のように
+完全に一致することを確認し、`make ci-test` を実行します。次にイメージをビルドして
+Trivy でスキャンし、SBOM とビルドプロベナンスを付けて push し、GitHub の artifact
+attestation を記録します。最後に、最初のジョブでビルドした配布物の attestation を記録し、
+自動生成したリリースノートとともに GitHub Release に添付します。タグは PEP 440 に従います。
+`v1.2.3` は `1.2.3`、`1.2`、`latest` を公開します。`v1.3.0rc1` のようなプレリリースは
+`1.3.0rc1` だけを公開し、GitHub Release もプレリリースとして扱います。成果物は次のように
 検証できます。
 
 ```shell
 gh attestation verify oci://ghcr.io/ks6088ts/template-python:<version> --owner ks6088ts
+gh attestation verify <ダウンロードした wheel または sdist> --owner ks6088ts
 ```
 
-GHCR はワークフローの `GITHUB_TOKEN` を使います。手動のサイトデプロイには
-`AZURE_STATIC_WEB_APPS_API_TOKEN` が必要です。これらの認証情報はローカル開発には
+GHCR と GitHub Releases はワークフローの `GITHUB_TOKEN` を使い、ほかの認証情報は
 不要です。PyPI と Docker Hub への公開は設定していません。
 
 ## テンプレートの導入 { #adopting-the-template }
 
 1. 配布名とパッケージ名を変更します。`pyproject.toml`、`src/`、テスト、`Makefile`、
-   `Dockerfile`、`compose.yml`、ワークフロー、`mkdocs.yml`、ドキュメントに含まれる
+   `Dockerfile`、`compose.yml`、ワークフロー、`mkdocs.yml`、`tools/compose.yml`、
+   `AGENTS.md`、ドキュメントに含まれる
    `template-python` / `template_python` を置き換え、`uv lock` を実行します。
 2. `pyproject.toml` の URL、`.github/CODEOWNERS`、`SECURITY.md`、バッジ、
    `mkdocs.yml` のオーナー名を置き換えます。
@@ -181,10 +171,22 @@ GHCR はワークフローの `GITHUB_TOKEN` を使います。手動のサイ�
 4. `hello` コマンドと `core.greeting` を実際の処理とテストに置き換えます。
    `--version` と `config` は残します。
 5. 使わない任意のアセットは、依存関係、Make ターゲット、ワークフロー、リンクと一緒に
-   削除します。対象は Notebook のグループと `notebooks/`、MkDocs と Pages/SWA の
-   ワークフロー、Dev Container、`compose.yml` です。
-6. リポジトリの設定で、private vulnerability reporting、Dependabot アラート、
-   コードスキャン、`test`・`security`・`codeql`・`docker` のチェックを必須とする
-   ブランチ保護を有効にします。
-7. `make ci-test ci-test-docs ci-test-security ci-test-docker` を実行し、
+   削除します。対象は MkDocs と Pages のワークフロー、Dev Container、`compose.yml` です。
+   必須のワークフローを削除する場合は、`.github/rulesets/main.json` の該当項目も
+   削除します。
+6. `AGENTS.md` と[設計判断](decisions.ja.md)を、自分のプロジェクトの内容に更新します。
+   当てはまらないものは削除します。
+7. リポジトリの設定で、private vulnerability reporting、dependency graph、Dependabot
+   アラート、コードスキャンを有効にし、Pages の source を **GitHub Actions** にします。
+   プライベートリポジトリで dependency review とコードスキャンを使うには、
+   GitHub Advanced Security のライセンスが必要です。
+8. すべてのワークフローがプルリクエストで一度成功したら、既定のブランチを保護します。
+   必要な承認数を確認し（[0 にしている理由](decisions.ja.md#status-gate)）、ruleset を
+   作成します。
+
+    ```shell
+    gh api --method POST repos/<owner>/<repository>/rulesets --input .github/rulesets/main.json
+    ```
+
+9. `make ci-test ci-test-docs ci-test-security ci-test-docker` を実行し、
    最初のリリースのタグを付けます。

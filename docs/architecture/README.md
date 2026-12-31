@@ -2,7 +2,8 @@
 
 Use this guide when deciding where code belongs, adding a dependency, or changing
 delivery assets. For executable procedures and troubleshooting, use the
-[development guide](../development.md).
+[development guide](../development.md); for the reasons behind tools and processes, use
+the [design decisions](decisions.md).
 
 ## Default design { #default-design }
 
@@ -58,29 +59,8 @@ future one.
   copying commands into several documents or workflows.
 
 For a non-obvious decision, include the problem, simplest alternative, chosen
-trade-off, and verification in the PR description. A separate design document
-is only useful when the rationale needs to outlive the change.
-
-## Technology choices { #technology-choices }
-
-The stack favors widely adopted, actively maintained tools with stable
-interfaces. Versions are bounded to the current major (or minor for 0.x tools)
-and resolved in `uv.lock`.
-
-| Concern | Choice | Why |
-| --- | --- | --- |
-| Environment, lock, build | uv, `uv_build` | One tool for Python, venv, locking, and builds; reproducible with hashes |
-| CLI | Typer (on Click) | Type-hint driven, mature Click foundation |
-| Configuration | Pydantic Settings | Validated, typed environment and `.env` loading |
-| Format and lint | Ruff | Formatter plus a broad rule set including bandit (`S`) security rules |
-| Types | mypy (strict) with the Pydantic plugin | Reference type checker |
-| Tests | pytest (strict mode), pytest-cov | De facto standard |
-| Git hooks | prek (pre-commit compatible) | Reads `.pre-commit-config.yaml`; no separate Python environment |
-| Dependency audit | pip-audit | PyPA-maintained; `uv audit` is still experimental |
-| Secret scan | gitleaks | Hook and full-history scan |
-| File and image scan | Trivy (pinned image digest) | Lock file, Dockerfile, secrets, and OS packages |
-| Workflow analysis | actionlint, zizmor, CodeQL (`actions`) | Syntax, security, and data-flow checks |
-| Documentation | MkDocs + Material | Stable and widely used. Material reaches end of life on 2027-05-05 (critical fixes until then); plan a migration to its successor [Zensical](https://zensical.org/docs/compatibility/mkdocs/migration/), which reads `mkdocs.yml`, before that date |
+trade-off, and verification in the PR description. Record it in the
+[design decisions](decisions.md) when the rationale needs to outlive the change.
 
 ## Sources of truth { #sources-of-truth }
 
@@ -94,7 +74,11 @@ and resolved in `uv.lock`.
 | Git hooks | `.pre-commit-config.yaml` |
 | Configuration schema / example overrides | `src/template_python/settings.py` / `.env.template` |
 | Container behavior | `Dockerfile`, `.dockerignore`, and `compose.yml` |
+| Scanner images | `tools/compose.yml` |
 | Dependency update policy | `.github/dependabot.yaml` |
+| Branch protection | `.github/rulesets/main.json` (applied by hand) |
+| Tool and process rationale | [Design decisions](decisions.md) |
+| Rules for AI agents | `AGENTS.md` |
 | Documentation navigation | `mkdocs.yml` |
 
 Update declarations and derived assets together. Dependency declarations change
@@ -123,8 +107,8 @@ Use the [checks by change type](../development.md#checks-by-change-type).
 The Python gate checks formatting, strict types, an extended Ruff rule set
 (including bandit security rules), workflow rules, and all tests with branch
 coverage of at least 95%. It builds wheel and sdist, then runs the installed
-wheel's CLI, module entry point, and `--version` in isolation. It does not
-smoke-test the sdist installation.
+wheel's CLI, module entry point, and `--version` in isolation with the locked
+runtime dependencies. It does not smoke-test the sdist installation.
 
 Test observable contracts, including failure paths, instead of coupling tests
 to internal structure. Keep stdout, stderr, exit codes, and import-time behavior
@@ -136,14 +120,18 @@ stable unless the change explicitly requires a compatibility break.
 | --- | --- | --- |
 | Source | Ruff `S` rules, CodeQL (`python`, `actions`, security-extended) | `make lint`, `codeql.yaml` |
 | Secrets | gitleaks hook, full-history scan, Trivy secret scanner, `detect-private-key` | Hooks, `make secret-scan`, `make security-scan` |
-| Dependencies | pip-audit on every locked package (hash-verified), Trivy on `uv.lock`, Dependabot with cooldown | `make audit`, `make security-scan`, `dependabot.yaml` |
+| Dependencies | Dependency review of what a pull request adds; pip-audit on every locked package (hash-verified) and Trivy on `uv.lock`; Dependabot with cooldown | `security.yaml`, `make audit`, `make security-scan`, `dependabot.yaml` |
 | Workflows | Actions pinned by SHA, minimal `permissions`, `persist-credentials: false`, no cache in publishing workflows, actionlint and zizmor | `.github/workflows/`, `make lint` |
 | Container | Digest-pinned base and uv images, `uv sync --locked` from hashed lock, non-root user, no pip in the runtime image, hadolint, Trivy image scan | `Dockerfile`, `make ci-test-docker` |
-| Release | Tag/version check, pre-release scan, SBOM and max-mode provenance, GitHub artifact attestation | `release.yaml` |
+| Branch | Pull request and passing checks required; deletion and force push blocked | `.github/rulesets/main.json` |
+| Release | Tag/version check, full Python gate, image scan before publishing, SBOM and max-mode provenance, GitHub artifact attestations | `release.yaml` |
 | Posture | OpenSSF Scorecard published weekly | `scorecard.yaml` |
 
-`security.yaml` runs `make ci-test-security` on pull requests, on `main`, and
-weekly, so newly disclosed vulnerabilities fail CI without a code change.
+On pull requests, `security.yaml` rejects vulnerabilities that the change adds and
+runs `make ci-test-security-pr`. On `main`, weekly, and on demand it runs
+`make ci-test-security`, so newly disclosed vulnerabilities fail CI without a code
+change and without blocking unrelated pull requests
+([why](decisions.md#vulnerability-gates)).
 
 ## Delivery { #delivery }
 
@@ -151,28 +139,31 @@ weekly, so newly disclosed vulnerabilities fail CI without a code change.
   container validation.
 - `main` publishes the bilingual documentation with GitHub Pages artifacts.
 - `v*` tags run `release.yaml`, which publishes a multi-platform
-  (`linux/amd64`, `linux/arm64`) image to GHCR.
-- Azure Static Web Apps deployment remains manual.
+  (`linux/amd64`, `linux/arm64`) image to GHCR and a GitHub Release with the wheel
+  and sdist. Follow the [release procedure](../development.md#releases).
 
 The release workflow first verifies that the tag is exactly `v` followed by the
-`pyproject.toml` version. It builds and scans an image with Trivy, then pushes
-with an SBOM and build provenance and records a GitHub artifact attestation.
-Tags follow PEP 440: `v1.2.3` publishes `1.2.3`, `1.2`, and `latest`; a
-pre-release such as `v1.3.0rc1` publishes only `1.3.0rc1`. Verify an image with:
+`pyproject.toml` version and runs `make ci-test`. It builds and scans an image with
+Trivy, then pushes with an SBOM and build provenance and records a GitHub artifact
+attestation. Finally it attests the distributions built by the first job and
+attaches them to a GitHub Release with generated notes. Tags follow PEP 440:
+`v1.2.3` publishes `1.2.3`, `1.2`, and `latest`; a pre-release such as `v1.3.0rc1`
+publishes only `1.3.0rc1` and marks the GitHub Release as a pre-release. Verify
+artifacts with:
 
 ```shell
 gh attestation verify oci://ghcr.io/ks6088ts/template-python:<version> --owner ks6088ts
+gh attestation verify <downloaded wheel or sdist> --owner ks6088ts
 ```
 
-GHCR uses the workflow's `GITHUB_TOKEN`. The manual site workflow requires
-`AZURE_STATIC_WEB_APPS_API_TOKEN`. These credentials are not required for local
-development. PyPI and Docker Hub publishing are not configured.
+GHCR and GitHub Releases use the workflow's `GITHUB_TOKEN`; no other credentials are
+needed. PyPI and Docker Hub publishing are not configured.
 
 ## Adopting the template { #adopting-the-template }
 
 1. Rename the distribution and package: `template-python` / `template_python`
    in `pyproject.toml`, `src/`, tests, `Makefile`, `Dockerfile`, `compose.yml`,
-   workflows, `mkdocs.yml`, and docs. Run `uv lock`.
+   workflows, `mkdocs.yml`, `tools/compose.yml`, `AGENTS.md`, and docs. Run `uv lock`.
 2. Replace the owner in `pyproject.toml` URLs, `.github/CODEOWNERS`,
    `SECURITY.md`, badges, and `mkdocs.yml`.
 3. Choose the settings prefix (`PROJECT_`) and update `.env.template` and the
@@ -180,10 +171,22 @@ development. PyPI and Docker Hub publishing are not configured.
 4. Replace the `hello` command and `core.greeting` with real behavior and tests;
    keep `--version` and `config`.
 5. Remove unused optional assets together with their dependencies, Make
-   targets, workflows, and links: the notebook group and `notebooks/`, MkDocs and
-   the Pages/SWA workflows, the Dev Container, or `compose.yml`.
-6. In repository settings, enable private vulnerability reporting, Dependabot
-   alerts, code scanning, and branch protection requiring the `test`,
-   `security`, `codeql`, and `docker` checks.
-7. Run `make ci-test ci-test-docs ci-test-security ci-test-docker` and tag the
+   targets, workflows, and links: MkDocs and the Pages workflow, the Dev Container,
+   or `compose.yml`. Remove the matching entries from
+   `.github/rulesets/main.json` if a required workflow goes away.
+6. Update `AGENTS.md` and the [design decisions](decisions.md) so that they describe
+   your project; delete what does not apply.
+7. In repository settings, enable private vulnerability reporting, the dependency
+   graph, Dependabot alerts, and code scanning, and set the Pages source to
+   **GitHub Actions**. Dependency review and code scanning on private repositories
+   require a GitHub Advanced Security license.
+8. Protect the default branch once every workflow has run successfully on a pull
+   request. Review the required approvals
+   ([why zero](decisions.md#status-gate)), then create the ruleset:
+
+    ```shell
+    gh api --method POST repos/<owner>/<repository>/rulesets --input .github/rulesets/main.json
+    ```
+
+9. Run `make ci-test ci-test-docs ci-test-security ci-test-docker` and tag the
    first release.

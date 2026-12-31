@@ -5,12 +5,9 @@ SHELL := bash
 GIT_REVISION ?= $(shell git rev-parse --short HEAD)
 GIT_TAG ?= $(shell git describe --tags --abbrev=0 --always | sed -e 's/^v//')
 
-# Container images used as tools. Pin by digest; refresh with
-# `docker buildx imagetools inspect <image>:<tag>`.
-HADOLINT_IMAGE ?= hadolint/hadolint:v2.15.1@sha256:32dac94127fd60b7b7e3fbfc65e1383b9b5e25c9bfd7b8536de7a539fe68a12d
-TRIVY_IMAGE ?= aquasec/trivy:0.76.1@sha256:790fd66d1697395d8693d1acaa1ea702406a20f109b6fc7bac8db623eca6c06c
-GITLEAKS_IMAGE ?= zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
-TRIVY_CACHE_VOLUME ?= template-python-trivy-cache
+# Scanners run as containers; images are pinned in tools/compose.yml.
+DOCKER_TOOL := docker compose --file tools/compose.yml run --rm -T
+TRIVY_FS_SCANNERS ?= vuln,misconfig,secret
 
 # Lowest supported Python, used with the lowest declared direct dependencies.
 LOWEST_PYTHON ?= 3.12
@@ -95,12 +92,15 @@ build: ## build wheel and source distribution
 	uv build --clear
 
 .PHONY: package-check
-package-check: build ## test the built wheel and installed CLI
+package-check: build ## test the built wheel and installed CLI with locked dependencies
 	@wheel=$$(find dist -maxdepth 1 -name '*.whl' -type f -print -quit); \
 		test -n "$$wheel"; \
-		uv run --isolated --no-project --with "$$wheel" template-python hello --name Package | grep -Fx "Hello, Package!"; \
-		uv run --isolated --no-project --with "$$wheel" python -m template_python hello --name Module | grep -Fx "Hello, Module!"; \
-		uv run --isolated --no-project --with "$$wheel" template-python --version | grep -Fx "template-python $$(uv version --short)"
+		requirements=$$(mktemp); trap 'rm -f "$$requirements"' EXIT; \
+		uv export --quiet --locked --no-dev --no-emit-project --no-hashes --format requirements-txt --output-file "$$requirements"; \
+		run=(uv run --isolated --no-project --with-requirements "$$requirements" --with "$$wheel"); \
+		"$${run[@]}" template-python hello --name Package | grep -Fx "Hello, Package!"; \
+		"$${run[@]}" python -m template_python hello --name Module | grep -Fx "Hello, Module!"; \
+		"$${run[@]}" template-python --version | grep -Fx "template-python $$(uv version --short)"
 
 .PHONY: hooks-check
 hooks-check: ## run all configured Git hooks against all files
@@ -112,10 +112,6 @@ ci-test: install-deps-ci format-check lint test package-check ## run CI tests
 .PHONY: update
 update: ## upgrade all locked packages
 	uv lock --upgrade
-
-.PHONY: jupyterlab
-jupyterlab: ## run Jupyter Lab
-	uv run --locked --no-dev --group notebook jupyter lab
 
 # ---
 # Security
@@ -129,19 +125,13 @@ audit: ## audit locked dependencies for known vulnerabilities
 
 .PHONY: secret-scan
 secret-scan: ## scan the Git history for secrets (requires Docker)
-	docker run --rm \
-		-v "$(CURDIR):/repo:ro" \
-		-e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
-		$(GITLEAKS_IMAGE) git /repo --redact --no-banner --verbose
+	$(DOCKER_TOOL) gitleaks git /repo --redact --no-banner --verbose
 
 .PHONY: security-scan
-security-scan: ## scan files for vulnerabilities, misconfigurations, and secrets (requires Docker)
-	docker run --rm \
-		-v "$(CURDIR):/src:ro" \
-		-v $(TRIVY_CACHE_VOLUME):/root/.cache/trivy \
-		$(TRIVY_IMAGE) fs \
+security-scan: ## scan files with the TRIVY_FS_SCANNERS scanners (requires Docker)
+	$(DOCKER_TOOL) trivy fs \
 		--skip-version-check \
-		--scanners vuln,misconfig,secret \
+		--scanners $(TRIVY_FS_SCANNERS) \
 		--skip-dirs /src/.venv,/src/build,/src/dist,/src/site \
 		--exit-code 1 \
 		--ignore-unfixed \
@@ -149,7 +139,13 @@ security-scan: ## scan files for vulnerabilities, misconfigurations, and secrets
 		/src
 
 .PHONY: ci-test-security
-ci-test-security: install-deps-ci audit secret-scan security-scan ## run CI security scans
+ci-test-security: install-deps-ci audit secret-scan security-scan ## run all CI security scans
+
+# Known vulnerabilities are left out: on pull requests, dependency review rejects the ones a
+# change adds, so an advisory for an existing dependency does not block unrelated work.
+.PHONY: ci-test-security-pr
+ci-test-security-pr: TRIVY_FS_SCANNERS := misconfig,secret
+ci-test-security-pr: secret-scan security-scan ## run CI security scans for pull requests
 
 # ---
 # Docker
@@ -173,14 +169,11 @@ docker-run: ## run Docker container
 
 .PHONY: docker-lint
 docker-lint: ## lint Dockerfile
-	docker run --rm -i $(HADOLINT_IMAGE) < Dockerfile
+	$(DOCKER_TOOL) hadolint < Dockerfile
 
 .PHONY: docker-scan
 docker-scan: ## scan Docker image
-	docker run --rm \
-		-v /var/run/docker.sock:/var/run/docker.sock \
-		-v $(TRIVY_CACHE_VOLUME):/root/.cache/trivy \
-		$(TRIVY_IMAGE) image \
+	$(DOCKER_TOOL) -v /var/run/docker.sock:/var/run/docker.sock trivy image \
 		--skip-version-check \
 		--exit-code 1 \
 		--ignore-unfixed \
@@ -198,6 +191,10 @@ ci-test-docker: docker-lint docker-build docker-scan docker-run ## run CI test f
 install-deps-docs: ## install dependencies for documentation
 	uv sync --locked --no-dev --group docs
 
+.PHONY: docs-check
+docs-check: ## check documentation links, Make targets, and translations
+	uv run --locked --no-dev python scripts/check_docs.py
+
 .PHONY: docs
 docs: ## build documentation
 	uv run --locked --no-dev --group docs mkdocs build --strict
@@ -207,4 +204,4 @@ docs-serve: ## serve documentation
 	uv run --locked --no-dev --group docs mkdocs serve
 
 .PHONY: ci-test-docs
-ci-test-docs: install-deps-docs docs ## run CI test for documentation
+ci-test-docs: install-deps-docs docs-check docs ## run CI test for documentation

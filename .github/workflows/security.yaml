@@ -25,9 +25,20 @@ jobs:
         with:
           fetch-depth: 0 # scan the full Git history for secrets
           persist-credentials: false
+      # Rejects only vulnerabilities that the pull request itself adds.
+      - name: Review dependency changes
+        if: github.event_name == 'pull_request'
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-scopes: runtime, development, unknown
+      - name: Scan secrets and files
+        if: github.event_name == 'pull_request'
+        run: make ci-test-security-pr
       - name: Set up uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        if: github.event_name != 'pull_request'
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
       - name: Audit dependencies, secrets, and files
+        if: github.event_name != 'pull_request'
         run: make ci-test-security

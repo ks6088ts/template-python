@@ -40,6 +40,16 @@ updates:
       interval: "weekly"
     cooldown:
       default-days: 7
+  # Scanner images used by the Makefile.
+  - package-ecosystem: "docker-compose"
+    directory: "/tools"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    groups:
+      tools:
+        patterns: ["*"]
   - package-ecosystem: "devcontainers"
     directory: "/"
     schedule:

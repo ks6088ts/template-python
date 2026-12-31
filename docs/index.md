@@ -1,12 +1,12 @@
 # template-python
 
 A typed Python 3.12+ CLI template with a production-grade toolchain. Start with
-the runnable example, then read only the guide needed for your task. Containers,
-notebooks, and deployment are optional, not prerequisites.
+the runnable example, then read only the guide needed for your task. Containers
+and deployment are optional, not prerequisites.
 
 ## Run the example
 
-Install [uv 0.13.x](https://docs.astral.sh/uv/getting-started/installation/)
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/)
 and GNU Make. uv installs Python 3.14 from `.python-version`. Run these commands
 from the repository root:
 
@@ -32,8 +32,10 @@ lowest declared dependency versions are tested on 3.12.
 | --- | --- |
 | Set up development, change code, and select checks | [Development](development.md) |
 | Find the right module or make a design decision | [Architecture and engineering](architecture/README.md) |
+| Learn why a tool or process was chosen | [Design decisions](architecture/decisions.md) |
 | Set environment variables or understand CLI errors | [Configuration](development.md#configuration) |
 | Understand scanners, CI, and releases | [Security and supply chain](architecture/README.md#security-and-supply-chain) |
+| Publish a release | [Releases](development.md#releases) |
 | Recover from a failed command | [Troubleshooting](development.md#troubleshooting) |
 | Rename the template or remove unused assets | [Adopting the template](architecture/README.md#adopting-the-template) |
 | Preview and validate these pages | [Documentation workflow](development.md#documentation) |

@@ -23,9 +23,6 @@ build/
 dist/
 site/
 
-# Notebooks
-.ipynb_checkpoints/
-
 # Editors and operating systems
 .idea/
 .DS_Store

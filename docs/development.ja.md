@@ -9,10 +9,10 @@
 
 | ツール | 必要になる場面 |
 | --- | --- |
-| [uv 0.13.x](https://docs.astral.sh/uv/getting-started/installation/) | 常に必要。`pyproject.toml` で `>=0.13.1,<0.14` を要求 |
+| [uv](https://docs.astral.sh/uv/getting-started/installation/) | 常に必要。対応する範囲は `pyproject.toml` の `[tool.uv] required-version` で宣言 |
 | Python 3.12〜3.15 | uv が必要に応じて導入。`.python-version` で 3.14 を選択 |
 | GNU Make | リポジトリの標準コマンド |
-| Docker と起動済みのデーモン | コンテナ検証、`secret-scan`、`security-scan` のみ |
+| Docker（Compose v2 を含む）と起動済みのデーモン | コンテナ検証、`secret-scan`、`security-scan` のみ |
 
 ```shell
 make install-deps-dev
@@ -69,9 +69,10 @@ make ci-test
 | --- | --- | --- |
 | Python の動作やテスト | 対象テストを `--no-cov` 付きで実行、`make fix`、`make type-check` | `make ci-test` |
 | 依存関係やパッケージ情報 | `uv lock`、`make package-check` | `make ci-test`、`make audit`、`make test-lowest` |
-| Markdown や `mkdocs.yml` | `make docs-serve` | `make ci-test-docs` |
+| Markdown や `mkdocs.yml` | `make docs-check`、`make docs-serve` | `make ci-test-docs` |
 | GitHub ワークフローや Dependabot | `uv run --locked actionlint`、`uv run --locked zizmor --offline .` | `make ci-test` |
-| Dockerfile や Compose | `make docker-build docker-run` | `make ci-test-docker`。Compose を変更した場合は `docker compose up --build` も実行 |
+| Dockerfile や `compose.yml` | `make docker-build docker-run` | `make ci-test-docker`。Compose を変更した場合は `docker compose up --build` も実行 |
+| `tools/compose.yml` | `make docker-lint` | `make ci-test-docker secret-scan security-scan` |
 
 複数の領域にまたがる場合は、該当する検証をすべて実行します。
 
@@ -82,16 +83,19 @@ make ci-test
 | `make lint` | strict な mypy、Ruff（セキュリティルールを含む）、actionlint、zizmor を実行 |
 | `make test` | 分岐カバレッジ付きで pytest を実行 |
 | `make test-lowest` | Python 3.12 と、宣言した直接依存の下限バージョンでテスト |
-| `make package-check` | wheel と sdist をビルドし、インストール後の CLI、モジュール実行、`--version` を確認 |
+| `make package-check` | wheel と sdist をビルドし、ロック済みの実行時依存関係でインストール後の CLI、モジュール実行、`--version` を確認 |
 | `make ci-test` | 開発用依存関係を同期し、整形、Lint、テスト、パッケージ検証を実行 |
 | `make audit` | ロック済みの全依存関係を pip-audit で監査（ハッシュ検証、pip 不使用） |
 | `make secret-scan` | gitleaks で Git 履歴全体をスキャン（Docker） |
 | `make security-scan` | Trivy で脆弱な依存関係、設定ミス、シークレットをスキャン（Docker） |
 | `make ci-test-security` | `audit`、`secret-scan`、`security-scan` を実行 |
+| `make ci-test-security-pr` | プルリクエスト用に、既知の脆弱性を除いてシークレットと設定ミスをスキャン |
+| `make docs-check` | ドキュメントのリンク、アンカー、Make ターゲット、英日ページの対応を検査 |
 
 CI は Python 3.14 で全検証とドキュメントのビルドを行い、3.12・3.13・3.15 の互換性
-テスト、下限依存のジョブ、フックを別ジョブで実行します。セキュリティスキャンは
-プルリクエストと毎週実行されます。詳細は
+テスト、下限依存のジョブ、フックを別ジョブで実行します。`test gate` ジョブがそれらを
+1 つのステータスにまとめます。プルリクエストではその変更が追加した脆弱性を検査し、
+全体の監査は `main` と毎週のスケジュールで実行します。詳細は
 [セキュリティとサプライチェーン](architecture/README.ja.md#security-and-supply-chain)
 を参照してください。
 
@@ -145,13 +149,16 @@ uv run --locked template-python config
 - `make update` は、意図的に依存関係を広く更新する場合だけ使います。
   現在のバージョンを同期するのではなく、`uv lock --upgrade` を実行します。
   実行後は `make audit` を実行してください。
-- 実行時の依存関係は `project.dependencies` に置き、開発、テスト、ドキュメント、
-  Notebook 用のツールは既存のグループに置きます。
+- 実行時の依存関係は `project.dependencies` に置き、開発、テスト、ドキュメント用の
+  ツールは既存のグループに置きます。
 - Dependabot は Python パッケージ、GitHub Actions、pre-commit フック、Docker の
-  ベースイメージ、Dev Container の feature について、7 日間のクールダウン後に
-  グループ化した更新を毎週作成します。`Makefile` のツールイメージと
-  Dev Container の uv バージョンは手動で固定しています。uv を上げる場合は
-  `[tool.uv] required-version` と合わせて更新してください。
+  ベースイメージ、`tools/compose.yml` のスキャナーイメージ、Dev Container の feature に
+  ついて、7 日間のクールダウン後にグループ化した更新を毎週作成します。手動で固定して
+  いるのは `.devcontainer/devcontainer.json` の uv バージョンだけです。`Dockerfile` と
+  揃えてください。
+- `[tool.uv] required-version` の上限は、最新の uv より上に保ちます。範囲外になると
+  Dependabot が Python パッケージの更新を停止します
+  （[理由](architecture/decisions.ja.md#uv-version-range)）。
 
 ## ドキュメント { #documentation }
 
@@ -171,13 +178,34 @@ make ci-test-docs
 リンクされる見出しには `## 見出し { #heading }` のように明示的な ID を付け、
 両言語でアンカーを共有します。新しいページは日本語のナビゲーション名も含めて
 `mkdocs.yml` に追加し、ドキュメント間のリンクには相対パスを使います。導入手順は
-README、作業手順はこのガイド、設計理由はエンジニアリングガイドに置きます。
+README、作業手順はこのガイド、構造はエンジニアリングガイド、理由は
+[設計判断](architecture/decisions.ja.md)、エージェント向けのルールは `AGENTS.md` に
+置きます。`make ci-test-docs` に含まれる `make docs-check` が、解決できなくなった参照を
+報告します。
 
 GitHub Pages ワークフローでは、`build` ジョブで `github-pages` artifact を
 アップロードし、`needs: build` を指定した別の `deploy` ジョブで公開します。
 アップロード直後の artifact メタデータ検索を避けるため、このジョブ分離を維持します。
 アップロード成功後にデプロイが失敗した場合は、既存の artifact を再利用するため、
 失敗したジョブだけを再実行してください。
+
+## リリース { #releases }
+
+1. `pyproject.toml` の `version` を [PEP 440](https://peps.python.org/pep-0440/) に従う
+   バージョンに変更し、`uv lock` を実行して、変更を `main` にマージします。
+2. `security` を含む `main` のワークフローが成功していることを確認します。
+3. そのコミットに、`v` とバージョンを正確に連結したタグを付けて push します。
+
+    ```shell
+    git tag v1.2.3
+    git push origin v1.2.3
+    ```
+
+その後、[リリースワークフロー](architecture/README.ja.md#delivery)がイメージと GitHub
+Release を公開します。タグとバージョンの不一致で最初のステップが失敗した場合は、タグを
+削除してバージョンを直し、タグを付け直します。後続のジョブが一時的な理由で失敗した場合は、
+失敗したジョブだけを再実行します。成果物を公開済みのタグは移動せず、新しいバージョンを
+リリースしてください。
 
 ## トラブルシューティング { #troubleshooting }
 
@@ -186,15 +214,17 @@ GitHub Pages ワークフローでは、`build` ジョブで `github-pages` arti
 
 | 症状 | 確認すること / 次の対応 |
 | --- | --- |
-| `uv: command not found` | uv 0.13.x をインストールし、`PATH` に含まれることを `uv --version` で確認 |
+| `uv: command not found` | uv をインストールし、`PATH` に含まれることを `uv --version` で確認 |
 | `Required uv version ... does not match` | `[tool.uv] required-version` の範囲に uv を合わせる（例: `uv self update`） |
 | Python のバージョンが合わない | サポート対象のインタープリターを指定。例: `uv sync --locked --group dev --python 3.13` |
 | ロックファイルの更新が必要と表示される | 意図した依存関係の変更なら `uv lock` を実行して両方を確認。そうでなければ `--locked` を外さず差異の原因を調べる |
+| Dependabot が `tool_version_not_supported` を報告する | `[tool.uv] required-version` の上限を、表示された uv のバージョンより上にする |
 | `make audit` が脆弱性を報告する | パッケージを更新（`uv lock --upgrade-package <name>`）して再実行。ID を無視する場合は理由を記録する |
 | `make test-lowest` が失敗する | `pyproject.toml` の下限を動作する最初のバージョンへ上げてから `uv lock` |
 | `Invalid configuration` / 終了コード 2 | `PROJECT_*` 変数と作業ディレクトリの `.env` を確認し、指定できる値を使う |
 | 一部のテストでカバレッジ基準を満たせない | その場合は `--no-cov` を使い、正式なカバレッジ判定は `make test` で行う |
 | Docker デーモンに接続できない | Docker を起動してから再実行。コンテナとスキャンのターゲット以外では不要 |
+| プルリクエストが必須チェックを待ち続ける | ブランチの ruleset のチェック名と、`.github/workflows/` のジョブ名を比較する |
 | 新しいページが表示されない、またはリンク切れになる | `mkdocs.yml`、両言語のファイル、見出し ID、リンク先を確認して再ビルド |
 
 問い合わせる際は、実行したコマンド、最初のエラー、OS、Python と uv のバージョン、

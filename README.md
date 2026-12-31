@@ -8,7 +8,7 @@
 
 # template-python
 
-[日本語ガイド](docs/index.ja.md) | [Documentation](https://ks6088ts-labs.github.io/template-python)
+[日本語ガイド](docs/index.ja.md) | [Documentation](https://ks6088ts.github.io/template-python/)
 
 A small, typed Python CLI template with a production-grade toolchain: static
 analysis, tests with coverage, vulnerability and secret scanning, hardened
@@ -16,12 +16,12 @@ containers, and CI/CD with signed releases.
 [Typer](https://typer.tiangolo.com/) handles the CLI,
 [Pydantic Settings](https://docs.pydantic.dev/latest/concepts/pydantic_settings/)
 validates configuration, and [uv](https://docs.astral.sh/uv/) manages the locked
-environment. Containers, notebooks, and deployment are optional.
+environment. Containers and deployment are optional.
 
 ## Quick start
 
-You need **uv 0.13.x** (`>=0.13.1,<0.14`, declared in `pyproject.toml`) and
-**GNU Make**. uv installs the default **Python 3.14** from `.python-version`;
+You need **uv** (`[tool.uv] required-version` in [pyproject.toml](pyproject.toml)
+declares the supported range) and **GNU Make**. uv installs the default **Python 3.14** from `.python-version`;
 Python **3.12–3.15** are supported and tested.
 See the [uv installation guide](https://docs.astral.sh/uv/getting-started/installation/)
 if uv is not installed. Docker and deployment credentials are not needed to run
@@ -55,8 +55,10 @@ uv run --locked python -m template_python hello --name Ada
 | --- | --- |
 | Change behavior, run checks, or resolve a setup failure | [Development guide](docs/development.md) |
 | Decide where code belongs or whether to add an abstraction | [Architecture and engineering guide](docs/architecture/README.md) |
+| Understand why a tool or process was chosen | [Design decisions](docs/architecture/decisions.md) |
 | Configure the CLI | [Configuration reference](docs/development.md#configuration) |
 | Understand the security and release pipeline | [Security and supply chain](docs/architecture/README.md#security-and-supply-chain) |
+| Publish a release | [Release procedure](docs/development.md#releases) |
 | Turn this template into a new project | [Template adoption checklist](docs/architecture/README.md#adopting-the-template) |
 | Preview or edit documentation | [Documentation workflow](docs/development.md#documentation) |
 
@@ -74,8 +76,10 @@ CLI (settings + logging) -> reusable core behavior
 | [tests/](tests/) | Behavior and CLI contract tests |
 | [Makefile](Makefile) | Supported local and CI commands; run `make help` to list them |
 | [pyproject.toml](pyproject.toml), [uv.lock](uv.lock) | Dependencies, tool configuration, and resolved versions |
-| [.github/](.github/) | CI/CD workflows, Dependabot, and contribution templates |
+| [tools/compose.yml](tools/compose.yml) | Pinned scanner images used by the Makefile |
+| [.github/](.github/) | CI/CD workflows, Dependabot, branch ruleset, and contribution templates |
 | [docs/](docs/) | Task-oriented guides in English and Japanese |
+| [AGENTS.md](AGENTS.md) | Invariants, change rules, and pitfalls for AI coding agents |
 
 ## Before submitting a change
 
@@ -98,14 +102,13 @@ request flow.
 | --- | --- |
 | Container example | `make docker-build docker-run` or `docker compose up --build` |
 | Documentation site | `make docs-serve` |
-| Notebook example | `make jupyterlab` |
 | VS Code Dev Container | [.devcontainer/](.devcontainer/) |
 | Image publishing and site deployment | [.github/workflows/](.github/workflows/) |
 
 No registry or cloud account is needed for local development. Tags matching
-`v*` publish a multi-platform image with an SBOM and build provenance to GHCR
-after verifying that the tag equals `v` + the package version. This template does
-not publish to PyPI. See [delivery](docs/architecture/README.md#delivery) before
+`v*` publish a multi-platform image with an SBOM to GHCR and a GitHub Release with
+the wheel and sdist, all with build provenance, after verifying the tag and
+rerunning the quality gate. This template does not publish to PyPI. See [delivery](docs/architecture/README.md#delivery) before
 enabling releases, and remove unused assets with the
 [adoption checklist](docs/architecture/README.md#adopting-the-template).
 

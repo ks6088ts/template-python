@@ -9,10 +9,10 @@ All commands below run from the repository root.
 
 | Tool | When it is needed |
 | --- | --- |
-| [uv 0.13.x](https://docs.astral.sh/uv/getting-started/installation/) | Always; `pyproject.toml` requires `>=0.13.1,<0.14` |
+| [uv](https://docs.astral.sh/uv/getting-started/installation/) | Always; `[tool.uv] required-version` in `pyproject.toml` declares the supported range |
 | Python 3.12–3.15 | Installed by uv on demand; `.python-version` selects 3.14 |
 | GNU Make | The repository's standard commands |
-| Docker with a running daemon | Container checks, `secret-scan`, and `security-scan` only |
+| Docker with Compose v2 and a running daemon | Container checks, `secret-scan`, and `security-scan` only |
 
 ```shell
 make install-deps-dev
@@ -69,9 +69,10 @@ removed (see `tests/conftest.py`), so your shell and `.env` do not affect result
 | --- | --- | --- |
 | Python behavior or tests | Selected tests with `--no-cov`, `make fix`, `make type-check` | `make ci-test` |
 | Dependencies or package metadata | `uv lock`, `make package-check` | `make ci-test`, `make audit`, `make test-lowest` |
-| Markdown or `mkdocs.yml` | `make docs-serve` | `make ci-test-docs` |
+| Markdown or `mkdocs.yml` | `make docs-check`, `make docs-serve` | `make ci-test-docs` |
 | GitHub workflows or Dependabot | `uv run --locked actionlint`, `uv run --locked zizmor --offline .` | `make ci-test` |
-| Dockerfile or Compose | `make docker-build docker-run` | `make ci-test-docker`; `docker compose up --build` if Compose changed |
+| Dockerfile or `compose.yml` | `make docker-build docker-run` | `make ci-test-docker`; `docker compose up --build` if Compose changed |
+| `tools/compose.yml` | `make docker-lint` | `make ci-test-docker secret-scan security-scan` |
 
 Run the union of checks when a change spans areas.
 
@@ -82,16 +83,19 @@ Run the union of checks when a change spans areas.
 | `make lint` | Runs strict mypy, Ruff (including security rules), actionlint, and zizmor |
 | `make test` | Runs pytest with branch coverage |
 | `make test-lowest` | Runs tests on Python 3.12 with the lowest declared direct dependency versions |
-| `make package-check` | Builds wheel and sdist, then tests the installed CLI, module entry point, and `--version` |
+| `make package-check` | Builds wheel and sdist, then tests the installed CLI, module entry point, and `--version` with the locked runtime dependencies |
 | `make ci-test` | Syncs dev dependencies and runs formatting, lint, tests, and package checks |
 | `make audit` | Audits every locked dependency with pip-audit (hash-verified, no pip) |
 | `make secret-scan` | Scans the full Git history with gitleaks (Docker) |
 | `make security-scan` | Scans files with Trivy for vulnerable dependencies, misconfigurations, and secrets (Docker) |
 | `make ci-test-security` | Runs `audit`, `secret-scan`, and `security-scan` |
+| `make ci-test-security-pr` | Runs the pull request subset: secrets and misconfigurations, without known vulnerabilities |
+| `make docs-check` | Checks documentation links, anchors, Make targets, and English/Japanese pairs |
 
 CI runs the full gate and docs build on Python 3.14, compatibility tests on
-3.12, 3.13, and 3.15, the lowest-dependency job, and hooks in separate jobs.
-Security scans run on pull requests and weekly; see
+3.12, 3.13, and 3.15, the lowest-dependency job, and hooks in separate jobs. The
+`test gate` job summarizes them as one status. Pull requests are checked for the
+vulnerabilities they add; the full audit runs on `main` and weekly. See
 [security and supply chain](architecture/README.md#security-and-supply-chain).
 
 ## Configuration { #configuration }
@@ -144,12 +148,14 @@ Command output goes to stdout; logs and validation errors go to stderr. Blank
   `uv lock --upgrade`, not just a sync of the current versions. Run `make audit`
   afterwards.
 - Keep runtime dependencies in `project.dependencies`; keep development,
-  test, docs, and notebook tools in their existing groups.
+  test, and docs tools in their existing groups.
 - Dependabot opens grouped weekly updates after a 7-day cooldown for Python
-  packages, GitHub Actions, pre-commit hooks, Docker base images, and Dev
-  Container features. Tool images in the `Makefile` and the uv version in the Dev
-  Container are pinned by hand; update them together with `[tool.uv]
-  required-version` when raising uv.
+  packages, GitHub Actions, pre-commit hooks, Docker base images, scanner images
+  in `tools/compose.yml`, and Dev Container features. Only the uv version in
+  `.devcontainer/devcontainer.json` is pinned by hand; match it to the `Dockerfile`.
+- Keep the upper bound of `[tool.uv] required-version` above the latest uv release,
+  or Dependabot stops updating Python packages
+  ([why](architecture/decisions.md#uv-version-range)).
 
 ## Documentation { #documentation }
 
@@ -169,14 +175,35 @@ ignored `site/` directory. Edit `page.md` and `page.ja.md` together. Give
 headings that are linked from other pages an explicit ID such as
 `## Heading { #heading }` so both languages share anchors. Add new pages to
 `mkdocs.yml`, including Japanese navigation labels. Use relative links between
-documentation pages. Keep onboarding in the README, procedures here, and design
-rationale in the engineering guide.
+documentation pages. Keep onboarding in the README, procedures here, structure in
+the engineering guide, rationale in the
+[design decisions](architecture/decisions.md), and agent-facing rules in
+`AGENTS.md`. `make docs-check`, part of `make ci-test-docs`, reports references
+that no longer resolve.
 
 The GitHub Pages workflow uploads the `github-pages` artifact in the `build`
 job, then publishes it in a separate `deploy` job with `needs: build`. Keep these
 jobs separate to avoid an artifact metadata lookup immediately after upload.
 If deployment fails after a successful upload, re-run only the failed job so
 the existing artifact is reused.
+
+## Releases { #releases }
+
+1. Set `version` in `pyproject.toml` to a [PEP 440](https://peps.python.org/pep-0440/)
+   version, run `uv lock`, and merge the change to `main`.
+2. Confirm that the workflows on `main` succeed, including `security`.
+3. Tag that commit with `v` followed by the exact version and push the tag:
+
+    ```shell
+    git tag v1.2.3
+    git push origin v1.2.3
+    ```
+
+The [release workflow](architecture/README.md#delivery) then publishes the image and
+the GitHub Release. If the first step fails because the tag and version differ, delete
+the tag, fix the version, and tag again. If a later job fails for a transient reason,
+re-run only the failed jobs. Never move a tag that has already published artifacts;
+release a new version instead.
 
 ## Troubleshooting { #troubleshooting }
 
@@ -185,15 +212,17 @@ tools at once.
 
 | Symptom | What to check / next action |
 | --- | --- |
-| `uv: command not found` | Install uv 0.13.x and ensure its directory is on `PATH`; confirm with `uv --version` |
+| `uv: command not found` | Install uv and ensure its directory is on `PATH`; confirm with `uv --version` |
 | `Required uv version ... does not match` | Upgrade or downgrade uv into the range in `[tool.uv] required-version` (for example `uv self update`) |
 | Python version is incompatible | Select a supported interpreter, for example `uv sync --locked --group dev --python 3.13` |
 | Lock file needs updating | If dependencies intentionally changed, run `uv lock` and review both files; otherwise investigate manifest/lock drift rather than removing `--locked` |
+| Dependabot reports `tool_version_not_supported` | Raise the upper bound of `[tool.uv] required-version` above the uv version it names |
 | `make audit` reports a vulnerability | Upgrade the package (`uv lock --upgrade-package <name>`) and rerun; only ignore an ID with a documented reason |
 | `make test-lowest` fails | Raise the lower bound in `pyproject.toml` to the first version that works, then `uv lock` |
 | `Invalid configuration` / exit code 2 | Check `PROJECT_*` variables and the working directory's `.env`; use an accepted value |
 | A selected test run fails coverage | Use `--no-cov` for the subset, then run `make test` for the actual coverage gate |
 | Docker cannot connect to the daemon | Start Docker before retrying; it is only needed for container and scan targets |
+| A pull request waits forever for a required check | Compare the check names in the branch ruleset with the job names in `.github/workflows/` |
 | A new page is absent or a link is broken | Check `mkdocs.yml`, both language files, heading IDs, and the link target, then rebuild |
 
 When requesting help, include the exact command, first failure, OS, Python/uv

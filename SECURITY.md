@@ -19,8 +19,8 @@ before any public disclosure.
 
 ## Automated safeguards
 
-The repository continuously runs dependency auditing (pip-audit), secret scanning
-(gitleaks), file and image scanning (Trivy), static analysis (CodeQL, Ruff security rules),
-workflow analysis (actionlint, zizmor), and OpenSSF Scorecard. Release images are published
-with an SBOM and signed build provenance. See the
+The repository continuously runs dependency auditing (pip-audit, dependency review), secret
+scanning (gitleaks), file and image scanning (Trivy), static analysis (CodeQL, Ruff security rules),
+workflow analysis (actionlint, zizmor), and OpenSSF Scorecard. Release images and Python
+distributions are published with signed build provenance; images also carry an SBOM. See the
 [engineering guide](docs/architecture/README.md#security-and-supply-chain) for details.
